@@ -1,6 +1,6 @@
 # Notes
 
-Team: Your Name, Partner Name
+Team: Yesbol Tynyshtykbay, Alimzhan Kuandykov
 
 **How to run my image:**
 
