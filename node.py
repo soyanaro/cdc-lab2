@@ -19,10 +19,51 @@ for peer in PEERS:
 
 messages = []
 received = set()
+
+seen = {node: 0 for node in vc}
+pending = {}
+
 lock = threading.Lock()
 
 outboxes = {peer: queue.Queue() for peer in PEERS}
 
+def can_deliver(message):
+    for node, count in message["seen"].items():
+        if seen.get(node, 0) < count:
+            return False
+
+    return True
+
+def deliver(message):
+    global lamport
+
+    message_id = (message["from"], message["lamport"])
+
+    lamport = max(lamport, message["lamport"]) + 1
+
+    for node, counter in message["vc"].items():
+        vc[node] = max(vc.get(node, 0), counter)
+
+    vc[NODE_ID] += 1
+
+    messages.append(message)
+    received.add(message_id)
+
+    sender = message["from"]
+    seen[sender] = seen.get(sender, 0) + 1
+
+def check_pending():
+    while True:
+        progress = False
+
+        for message_id, message in list(pending.items()):
+            if can_deliver(message):
+                deliver(message)
+                del pending[message_id]
+                progress = True
+
+        if not progress:
+            break
 
 def send_worker(peer):
     while True:
@@ -88,11 +129,13 @@ class Handler(BaseHTTPRequestHandler):
                     "text": data["text"],
                     "from": NODE_ID,
                     "lamport": lamport,
-                    "vc": vc.copy()
+                    "vc": vc.copy(),
+                    "seen": seen.copy()
                 }
 
                 messages.append(message)
                 received.add((NODE_ID, lamport))
+                seen[NODE_ID] += 1
 
                 for peer in PEERS:
                     outboxes[peer].put(message)
@@ -104,16 +147,9 @@ class Handler(BaseHTTPRequestHandler):
             message_id = (message["from"], message["lamport"])
 
             with lock:
-                if message_id not in received:
-                    lamport = max(lamport, message["lamport"]) + 1
-
-                    for node, counter in message["vc"].items():
-                        vc[node] = max(vc.get(node, 0), counter)
-
-                    vc[NODE_ID] += 1
-                    
-                    messages.append(message)
-                    received.add(message_id)
+                if message_id not in received and message_id not in pending:
+                    pending[message_id] = message
+                    check_pending()
 
             return self.reply(200, {"ok": True})
 
